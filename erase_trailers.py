@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import defaultdict, Counter
 from datetime import timedelta, datetime
 from difflib import SequenceMatcher
 from hashlib import sha1
@@ -13,6 +13,7 @@ from send2trash import send2trash
 from folders import radio_folder
 from tools import check_previous
 
+ChecklistType = dict[str, bool | str]
 frame_start = b'\xff\xfe'
 test_mode = False
 compare_length = 1153  # first ~30s
@@ -107,7 +108,9 @@ def erase_trailers(only_known: bool = False, limit: int | timedelta | list[str] 
             toast.append(f'{file.stem}, {cut_length:.0f}s')
             checklist[unbump(file.stem)] = f'{cut_length:.0f}s'
             write_checklist(checklist)
-    return '\n'.join(sorted(toast))
+    if toast:
+        return '\n'.join(sorted(toast)) + '\n' + cut_bars(checklist)
+    return ''
 
 
 def get_matches(prev_digest, matcher, bar):
@@ -136,9 +139,9 @@ def unbump(name: str) -> str:
     return (name[:10] + name[35:]) if '(bumped from ' in name else name
 
 
-def read_checklist() -> dict[str, bool | str]:
+def read_checklist() -> ChecklistType:
     """Read in checklist from file: Markdown format with checkboxes, and cut length listed after each checked entry."""
-    checklist: dict[str, bool | str] = {}
+    checklist: ChecklistType = {}
     for line in list_filename.read_text().splitlines():
         stem = line[6:]
         cut_length = line.startswith('- [x] ')
@@ -150,7 +153,7 @@ def read_checklist() -> dict[str, bool | str]:
 
 def produce_list():
     """Check previous alerts and tick off on a list which trailers have been erased."""
-    checklist: dict[str, bool | str] = read_checklist()
+    checklist: ChecklistType = read_checklist()
     for line in check_previous('✂  erase_trailers', days_before=740):
         stem, cut_length = line.rsplit(', ', maxsplit=1)
         if stem in checklist:
@@ -158,7 +161,17 @@ def produce_list():
             write_checklist(checklist)
 
 
-def write_checklist(checklist: dict[str, bool | str]):
+def cut_bars(checklist: ChecklistType) -> str:
+    """Count cut length for each month of audio files."""
+    bars = "▁▂▃▄▅▆▇█"
+    total_cuts = Counter()
+    for stem, cut_length in checklist.items():
+        total_cuts[stem[:7]] += int(checklist[stem].rstrip('s'))  # e.g. 2026-11
+    biggest_cut = max(total_cuts.values())
+    return ''.join([bars[round((len(bars) - 1) * cut_length / 4)] for _, cut_length in sorted(total_cuts.items())])
+
+
+def write_checklist(checklist: ChecklistType):
     list_filename.open('w').write('\n'.join([
         (f'- [x] {filename}, {cut_length}' if cut_length else f'- [ ] {filename}')
         for filename, cut_length in sorted(checklist.items())
