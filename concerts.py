@@ -3,14 +3,16 @@ from base64 import b32hexencode
 from datetime import datetime, timedelta
 from math import cos, sin, radians, atan2, sqrt
 from time import sleep
-from typing import TypedDict
+from typing import TypedDict, Any
 from zoneinfo import ZoneInfo
 
 import googleapiclient.errors
+import pylast
 import requests
 from progress.bar import IncrementalBar
 
 import google_api
+from pylistenbrainz import ListenBrainz
 from folders import music_folder
 from lastfm import lastfm
 from ticketmaster import ticketmaster_api_key
@@ -27,7 +29,16 @@ earth_radius = 6373.0
 musicbrainz_api_url = 'https://musicbrainz.org/ws/2'
 
 
-def get_ticketmaster_events(artist_name):
+class Concert(TypedDict):
+    date: datetime
+    venue: str
+    city: str
+    id: str
+    url: str
+    title: str
+
+
+def get_ticketmaster_events(artist_name: str) -> list[Concert]:
     """Find upcoming concerts for an artist using Ticketmaster API"""
     url = "https://app.ticketmaster.com/discovery/v2/events.json"
     params = {
@@ -81,28 +92,28 @@ def get_ticketmaster_events(artist_name):
         if city not in concert_title:
             concert_title += f', {city}'
         # print(concert_title)
-        concert = {
-            'date': start_datetime,
-            'venue': venue_name,
-            'city': city,
-            'id': event['id'],
-            'url': event['url'],
-            'title': concert_title,
-        }
+        concert = Concert(
+            date=start_datetime,
+            venue=venue_name,
+            city=city,
+            id=event['id'],
+            url=event['url'],
+            title=concert_title,
+        )
         # print(event)
         concerts.append(concert)
 
     return concerts
 
 
-def find_upcoming_concerts(artists):
+def find_upcoming_concerts(artists: list[pylast.TopItem | ListenBrainzTopArtist]) -> dict[str, Concert]:
     """Find upcoming concerts in NW England for given artists"""
     concerts_in_nw = {}
 
     with IncrementalBar('Finding events', max=len(artists)) as bar:
         for artist in artists:
             bar.next()
-            artist_name = artist.item.name
+            artist_name = artist.item.name if isinstance(artist, pylast.TopItem) else artist['artist_name']
             # print(artist_name)
             events = get_ticketmaster_events(artist_name)
             if events:
@@ -110,8 +121,7 @@ def find_upcoming_concerts(artists):
     return concerts_in_nw
 
 
-def get_upcoming_shows():
-    global artist, events
+def get_upcoming_shows() -> dict[str, Concert]:
     top_artists = get_top_artists()
     # print(f"🎵 Top artists for user '{username}' in the last 12 months:")
     # for i, artist in enumerate(top_artists):
@@ -119,8 +129,18 @@ def get_upcoming_shows():
     return find_upcoming_concerts(top_artists)
 
 
-def get_top_artists():
-    return lastfm.get_user('ning').get_top_artists(period='12month', limit=100)
+class ListenBrainzTopArtist(TypedDict):
+    artist_mbid: str
+    artist_name: str
+    listen_count: int
+
+
+def get_top_artists(use_listenbrainz: bool = False) -> list[pylast.TopItem | ListenBrainzTopArtist]:
+    if use_listenbrainz:
+        artists = ListenBrainz().get_user_artists('benjaminshepherd', count=100, time_range='year')
+        return artists['payload']['artists']
+    else:
+        return lastfm.get_user('ning').get_top_artists(period='12month', limit=100)
 
 
 def get_calendar_events() -> list[dict]:
@@ -172,7 +192,8 @@ def update_gig_calendar(**kwargs):
                 try:
                     google_calendar.insert(calendarId=calendar_id, body=event).execute()
                 except googleapiclient.errors.HttpError as error:
-                    if error.error_details[0].get('reason', '') == 'duplicate':  # id already exists: use description field
+                    if error.error_details[0].get('reason',
+                                                  '') == 'duplicate':  # id already exists: use description field
                         event['description'] = event.pop('id')
                         google_calendar.insert(calendarId=calendar_id, body=event).execute()
                     else:
@@ -197,9 +218,9 @@ Release = TypedDict('Release', {
 })
 
 
-def get_new_releases(artist) -> list[Release]:
+def get_new_releases(artist: ListenBrainzTopArtist | pylast.TopItem) -> list[Release]:
     """Fetch new releases for an artist from MusicBrainz."""
-    artist_name = artist.item.name
+    artist_name = artist.item.name if isinstance(artist, pylast.TopItem) else artist['artist_name']
     now = datetime.now()
     period = timedelta(days=30)
     min_date = (now - period).strftime('%Y-%m-%d')
@@ -211,15 +232,11 @@ def get_new_releases(artist) -> list[Release]:
         f'firstreleasedate:[{min_date} TO {max_date}]',
     ])
     url = f'{musicbrainz_api_url}/release-group/'
-    params = {
-        'query': query,
-        'fmt': 'json'
-    }
-
     headers = {'User-Agent': f'get_new_releases/{now.strftime("%Y%m%d")} ( bjashepherd@gmail.com )'}
-    sleep(1.5)  # MusicBrainz rate limit: 1 request per second  https://wiki.musicbrainz.org/MusicBrainz_API/Rate_Limiting
+    sleep(
+        1.5)  # MusicBrainz rate limit: 1 request per second  https://wiki.musicbrainz.org/MusicBrainz_API/Rate_Limiting
     try:
-        response = requests.get(url, params=params, headers=headers)
+        response = requests.get(url, params={'query': query, 'fmt': 'json'}, headers=headers)
     except requests.exceptions.ConnectionError:
         return []
     # print(response.url)
@@ -252,9 +269,8 @@ def find_new_releases(**kwargs) -> None | str | tuple[str, str]:
         return None
 
     image_url = ''
-    with (IncrementalBar('Looking for new releases', max=len(artists)) as bar):
+    with IncrementalBar('Looking for new releases', max=len(artists)) as bar:
         for artist in artists:
-            bar.message
             bar.next()
             releases = get_new_releases(artist)
             if releases:
@@ -272,10 +288,12 @@ def find_new_releases(**kwargs) -> None | str | tuple[str, str]:
                         youtube_url = 'https://music.youtube.com/search?q=' + urllib.parse.quote_plus(release_title)
                         release_text = f"![]({image_url})" if image_url else ''
                         release_text += f"[{release_title}]({youtube_url}), out {release['date']}\n"
-                        open(release_list_filename, 'a', encoding='utf-8').write('- [ ] ' + release_text)  # add checkbox
+                        open(release_list_filename, 'a', encoding='utf-8').write(
+                            '- [ ] ' + release_text)  # add checkbox
             # else:
-                # print(f"No new releases found for {artist.item.name}.")
+            # print(f"No new releases found for {artist.item.name}.")
     return (toast, image_url) if image_url else toast
+
 
 if __name__ == '__main__':
     # concerts = get_upcoming_shows()
@@ -283,5 +301,5 @@ if __name__ == '__main__':
     # for artist, events in concerts.items():
     #     for event in events:
     #         print(f"{artist.item.name} - {event['date']} at {event['venue']}, {event['city']}")
-    print(find_new_releases())
+    print(get_new_releases('Muse'))
     # print(update_gig_calendar())

@@ -13,6 +13,7 @@ from shutil import copy2  # to copy files
 from typing import NamedTuple
 
 import phrydy  # to get media data
+from pylistenbrainz import ListenBrainz
 import wcwidth
 from PIL import Image
 from progress.bar import Bar, IncrementalBar
@@ -430,10 +431,14 @@ async def check_folder_list(copy_folder_list: list[Folder]) -> tuple[str, list[F
     return toast, folders_to_fill
 
 
-def get_scrobbles() -> list[str]:
+def get_scrobbles(use_listenbrainz: bool = False) -> list[str]:
     """Get recently played tracks (as reported by Last.fm)."""
-    played_tracks = lastfm.get_user('ning').get_recent_tracks(limit=200)
-    return [f'{track.track.artist.name} - {track.track.title}'.lower() for track in played_tracks]
+    if use_listenbrainz:
+        played_tracks = ListenBrainz().get_listens(username='benjaminshepherd', count=200)
+        return [f'{track.artist_name} - {track.track_name}'.lower() for track in played_tracks]
+    else:
+        played_tracks = lastfm.get_user('ning').get_recent_tracks(limit=200)
+        return [f'{track.track.artist.name} - {track.track.title}'.lower() for track in played_tracks]
 
 
 def find_copy_folders() -> list[Folder]:
