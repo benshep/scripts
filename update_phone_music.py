@@ -9,6 +9,7 @@ from pathlib import Path
 import phrydy  # for media file tagging
 from dateutil.relativedelta import relativedelta  # for adding months to dates
 from pushbullet import Pushbullet  # to show notifications
+from pylistenbrainz import ListenBrainz
 from send2trash import send2trash
 
 import folders
@@ -67,8 +68,8 @@ async def check_radio_files() -> str | tuple[str, Path]:
         # min_date = min_date or file_date  # set to first one
         # weeks = (file_date - min_date).days // 7
 
-        # remove archive In Our Time episodes
-        if '(Archive Episode)' in file.stem or '_Archive_' in file.stem:
+        # remove archive In Our Time and Allusionist episodes
+        if '(Archive Episode)' in file.stem or '_Archive_' in file.stem or 'Allusiovaults' in file.stem:
             toast += delete_file(file)
             continue
 
@@ -160,9 +161,15 @@ def delete_file(file: Path) -> str:
 
 
 def get_scrobbled_titles(lastfm_user, limit=999) -> list[str]:
-    # get recently played tracks (as reported by Last.fm)
+    """Get recently played tracks as reported by Last.fm."""
     return [f'{track.track.artist.name} - {track.track.title}'.lower() for track in
             (lastfm_user.get_recent_tracks(limit=limit))]  # limit <= 999
+
+
+def get_listened_titles(username, count=100) -> list[str]:
+    """Get recently played tracks as reported by Listenbrainz."""
+    return [f'{track.artist_name} - {track.track_name}'.lower() for track in
+            ListenBrainz().get_listens(username=username, count=count)]
 
 
 def get_data_from_music_update(push):

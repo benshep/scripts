@@ -9,10 +9,12 @@ from contextlib import suppress
 
 import wcwidth
 from phrydy import MediaFile  # to get media data
+from pylistenbrainz import ListenBrainz, Listen
 
 import media
 from folders import music_folder
 from lastfm import lastfm  # contains secrets, so don't show them here
+from listenbrainz_api import token
 
 on_windows = os.name == 'nt'
 
@@ -80,6 +82,8 @@ def number_title(track: MediaFile) -> str:
 
 def scrobble_cd(track_list: list[MediaFile]) -> bool:
     """Scrobble the tracks on last.fm. Returns False if we get 'no CD' response."""
+    brainz = ListenBrainz()
+    brainz.set_auth_token('e017f464-2f37-45c7-a5ba-7a959d52cbc1')
     start_time = int(time())
     num_tracks = input("Scrobble up to track [auto], or 'n' for no CD: ")
     if num_tracks and 'nocd'.startswith(num_tracks):
@@ -91,6 +95,9 @@ def scrobble_cd(track_list: list[MediaFile]) -> bool:
     for track in track_list:
         do_scrobble = start_time + track.length <= time() and track.track and int(track.track) <= num_tracks
         if do_scrobble:
+            # brainz.submit_single_listen(Listen(artist_name=track.artist, track_name=track.title,
+            #                                    release_name=track.album, listened_at=start_time,
+            #                                    tracknumber=track.track, listening_from='CD'))
             lastfm.scrobble(artist=track.artist, title=track.title, album=track.album, timestamp=start_time)
         print(number_title(track), '✔️' if do_scrobble else '❌')
         start_time += track.length
