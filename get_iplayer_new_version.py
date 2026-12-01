@@ -1,5 +1,6 @@
 import re
 import subprocess
+from html import escape
 from shutil import copyfile
 
 import requests
@@ -74,8 +75,8 @@ def new_version():
         if in_section:
             if line.startswith('<a name="'):  # next section
                 break
-            # < and > need to be escaped
-            new_release_notes += re.sub('[<>]', '`', line) + '\n'
+            # < and > need to be escaped, as well as HTML-reserved characters like &
+            new_release_notes += escape((re.sub('[<>]', '`', line)), quote=False) + '\n'
 
     print(new_release_notes)
     nuspec = replace_in_tag(nuspec, 'releaseNotes', new_release_notes)
