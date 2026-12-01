@@ -102,10 +102,7 @@ def run_tasks():
         sys.path.append(os.path.join(docs_folder, 'Scripts'))
         group_module = lazy_import('group')
         page_changes_module = lazy_import('page_changes')
-        osc_module = lazy_import('oracle_staff_check')
         task_dict |= {
-            'annual_leave_check': osc_module,
-            'otl_submit': osc_module,
             'leave_cross_check': group_module,
             'run_otl_calculator': group_module,
             'check_in': group_module,
