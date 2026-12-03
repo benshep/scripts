@@ -150,10 +150,10 @@ def run_tasks():
         assert headers == column_names
         assert checkin_headers == ['Machine', 'Last seen']
         for i, (machine, last_seen) in enumerate(checkins):
-            if machine == 'eddie' and datetime.strptime(last_seen, time_format) < datetime.now() - timedelta(hours=24):
-                pushbullet.push_note('🤖 run_tasks', f'eddie not seen since {last_seen}')
-            elif machine == node():
+            if machine == node():
                 google_api.update_cell(sheet_id, 'Checkin', f'B{i + 2}', datetime.now().strftime(time_format))
+            elif machine == 'eddie' and datetime.strptime(last_seen, time_format) < datetime.now() - timedelta(hours=24):
+                pushbullet.push_note('🤖 run_tasks', f'eddie not seen since {last_seen}')
         min_period = min(float(row[period_col]) for row in data)
         next_task_time = datetime.now() + timedelta(days=7)  # set a long time off, reduce as we go through task list
         next_task_name = 'task check'
