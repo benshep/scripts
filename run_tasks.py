@@ -45,6 +45,7 @@ from folders import docs_folder
 # Spreadsheet ID: https://docs.google.com/spreadsheets/d/XXX/edit#gid=0
 sheet_id = '1T9vTsd6mW0sw6MmVsMshbRBRSoDh7wo9xTxs9tqYr7c'  # Automation spreadsheet
 sheet_name = 'Sheet1'
+grid_id = google_api.get_grid_id(sheet_id, sheet_name)
 
 install()  # rich text
 
@@ -65,7 +66,7 @@ def lazy_import(name: str, lazy: bool = True) -> ModuleType:
     return module
 
 
-def update_cell(row, col, string):
+def update_cell(row: int, col: str, string: str):
     google_api.update_cell(sheet_id, sheet_name, f'{col}{row}', string)
 
 
@@ -123,9 +124,10 @@ def run_tasks(cron_based: bool = False):
         thread.start()
 
     start_dir = os.getcwd()
-    column_names = ['Icon', 'Function name', 'Parameters', 'Period', 'Work', 'Home',
-                    'Last run', 'Machine', 'Last result', 'Next run', 'Period [min]',
-                    'minute', 'hour', 'day', 'month', 'weekday']
+    column_names = ['Icon', 'Function name', 'Parameters',
+                    'minute', 'hour', 'day', 'month', 'weekday',
+                    'Period', 'Work', 'Home', 'Last run', 'Machine', 'Last result', 'Next run', 'Period [min]',
+                    ]
 
     def get_column(name):
         return google_api.get_column(column_names.index(name) + 1)
@@ -158,7 +160,7 @@ def run_tasks(cron_based: bool = False):
         next_task_time = datetime.now() + timedelta(days=7)  # set a long time off, reduce as we go through task list
         next_task_name = 'task check'
         battery = psutil.sensors_battery()
-        if battery is not None and not battery.power_plugged:
+        if battery is not None and not battery.power_plugged and not force_run:
             print('No tasks will run on battery power. Closing.')
             sleep(10)
             exit()
@@ -218,8 +220,9 @@ def run_tasks(cron_based: bool = False):
                 result = format_exc()
 
             if cron_based:
-                cron_string = ' '.join([val or '*' for val in values[-5:]])
-                print('Next run:', cron_parser_py.describe(cron_string))
+                idx = column_names.index('minute')
+                cron_string = ' '.join([val or '*' for val in values[idx:idx + 5]])
+                print('Scheduled:', cron_parser_py.describe(cron_string))
                 next_run_time = cron_parser_py.next_run(cron_string)
             else:
                 period = float(properties.get('Period', 1))  # default: once per day
@@ -300,6 +303,7 @@ def run_tasks(cron_based: bool = False):
             update_cell(i + 2, get_column('Next run'), next_run_str)
             print(result)
             update_cell(i + 2, get_column('Last result'), result)
+            google_api.update_note(sheet_id, grid_id, column_names.index('Last result'), i + 1, cell_note)
 
         next_time_str = next_task_time.strftime("%H:%M")
         print(f'Next expected run: {next_task_name} at {next_time_str}')

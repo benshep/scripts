@@ -25,13 +25,20 @@ if not creds or not creds.valid:
     # Save the credentials for the next run
     token_file.write_text(creds.to_json())
 
-
 # Call the Sheets API
 spreadsheets = build('sheets', 'v4', credentials=creds).spreadsheets()
 sheets = spreadsheets.values()
 
 # Call the Calendar API
 calendar = build('calendar', 'v3', credentials=creds)
+
+
+def get_grid_id(sheet_id: str, sheet_name: str) -> str:
+    """Return a grid id for the given sheet name."""
+    sheet = spreadsheets.get(spreadsheetId=sheet_id).execute()
+    return next(grid['properties']['sheetId']
+                for grid in sheet['sheets']
+                if grid['properties']['title'] == sheet_name)
 
 
 def get_data(sheet_id: str, sheet_name: str, data_range: str) -> list[list[str]]:
@@ -47,11 +54,17 @@ def update_cell(sheet_id: str, sheet_name: str, cell: str, value):
                   valueInputOption='USER_ENTERED', body=payload).execute(num_retries=5)
 
 
-def update_note(workbook_id, sheet_name, cell_range, note_text: str):
-    """Update a cell note. Set note_text to a blank string to clear the note."""
+def update_note(workbook_id, grid_id: str, row: int, col: int, note_text: str):
+    """Update a cell note. Set note_text to a blank string to clear the note. Row and column are zero-based."""
     request = {
         'updateCells': {
-            'range': f'{sheet_name}!{cell_range}' if sheet_name else cell_range,
+            'range': {
+                'sheetId': grid_id,
+                'startRowIndex': row,
+                'endRowIndex': row + 1,
+                'startColumnIndex': col,
+                'endColumnIndex': col + 1
+            },
             'rows': [{
                 'values': [{
                     'note': note_text
