@@ -218,7 +218,7 @@ def run_tasks(cron_based: bool = False):
                 result = format_exc()
 
             if cron_based:
-                cron_string = ' '.join([val or '*' for val in values])
+                cron_string = ' '.join([val or '*' for val in values[-5:]])
                 print('Next run:', cron_parser_py.describe(cron_string))
                 next_run_time = cron_parser_py.next_run(cron_string)
             else:
