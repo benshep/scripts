@@ -68,7 +68,7 @@ def update_cell(row, col, string):
     google_api.update_cell(sheet_id, sheet_name, f'{col}{row}', string)
 
 
-def run_tasks():
+def run_tasks(cron_based: bool = False):
     # 'home' tasks
     # Any duplicates should be declared at the top (i.e. not lazy_imported twice)
     # otherwise the change detection won't work properly
@@ -102,10 +102,7 @@ def run_tasks():
         sys.path.append(os.path.join(docs_folder, 'Scripts'))
         group_module = lazy_import('group')
         page_changes_module = lazy_import('page_changes')
-        osc_module = lazy_import('oracle_staff_check')
         task_dict |= {
-            'annual_leave_check': osc_module,
-            'otl_submit': osc_module,
             'leave_cross_check': group_module,
             'run_otl_calculator': group_module,
             'check_in': group_module,
@@ -126,7 +123,8 @@ def run_tasks():
 
     start_dir = os.getcwd()
     column_names = ['Icon', 'Function name', 'Parameters', 'Period', 'Work', 'Home',
-                    'Last run', 'Machine', 'Last result', 'Next run']
+                    'Last run', 'Machine', 'Last result', 'Next run',
+                    'minute', 'hour', 'day', 'month', 'weekday']
 
     def get_column(name):
         return google_api.get_column(column_names.index(name) + 1)
@@ -153,10 +151,10 @@ def run_tasks():
         assert headers == column_names
         assert checkin_headers == ['Machine', 'Last seen']
         for i, (machine, last_seen) in enumerate(checkins):
-            if machine == 'eddie' and datetime.strptime(last_seen, time_format) < datetime.now() - timedelta(hours=24):
-                pushbullet.push_note('🤖 run_tasks', f'eddie not seen since {last_seen}')
-            elif machine == node():
+            if machine == node():
                 google_api.update_cell(sheet_id, 'Checkin', f'B{i + 2}', datetime.now().strftime(time_format))
+            elif machine == 'eddie' and datetime.strptime(last_seen, time_format) < datetime.now() - timedelta(hours=24):
+                pushbullet.push_note('🤖 run_tasks', f'eddie not seen since {last_seen}')
         min_period = min(float(row[period_col]) for row in data)
         next_task_time = datetime.now() + timedelta(days=7)  # set a long time off, reduce as we go through task list
         next_task_name = 'task check'
@@ -196,16 +194,8 @@ def run_tasks():
             now = datetime.now()
             next_run = properties.get('Next run')
             last_run_time = datetime.strptime(properties.get('Last run'), time_format)
-            if next_run == 'on change':
-                # look for changes in files
-                newest_mod_time = max(os.path.getmtime(file) for file in function.file_list)
-                if datetime.fromtimestamp(newest_mod_time) <= last_run_time:
-                    continue
-                else:
-                    last_triggered = newest_mod_time  # to update in last run column
-            else:  # run on a schedule
-                last_triggered = now.strftime(time_format)
-                next_run_time = datetime.strptime(next_run, time_format)
+            last_triggered = now.strftime(time_format)
+            next_run_time = datetime.strptime(next_run, time_format)
             if next_run_time > now and last_result in ('Success', 'Postponed') and function_name not in force_run:
                 if next_run_time < next_task_time:
                     next_task_time = next_run_time
