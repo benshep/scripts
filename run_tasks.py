@@ -11,6 +11,7 @@ from threading import Thread
 from types import ModuleType
 from typing import Callable
 
+import cron_parser_py
 import cryptography.utils
 import filetype
 import requests.adapters
@@ -44,6 +45,7 @@ from folders import docs_folder
 # Spreadsheet ID: https://docs.google.com/spreadsheets/d/XXX/edit#gid=0
 sheet_id = '1T9vTsd6mW0sw6MmVsMshbRBRSoDh7wo9xTxs9tqYr7c'  # Automation spreadsheet
 sheet_name = 'Sheet1'
+grid_id = google_api.get_grid_id(sheet_id, sheet_name)
 
 install()  # rich text
 
@@ -64,11 +66,11 @@ def lazy_import(name: str, lazy: bool = True) -> ModuleType:
     return module
 
 
-def update_cell(row, col, string):
+def update_cell(row: int, col: str, string: str):
     google_api.update_cell(sheet_id, sheet_name, f'{col}{row}', string)
 
 
-def run_tasks():
+def run_tasks(cron_based: bool = False):
     # 'home' tasks
     # Any duplicates should be declared at the top (i.e. not lazy_imported twice)
     # otherwise the change detection won't work properly
@@ -122,15 +124,16 @@ def run_tasks():
         thread.start()
 
     start_dir = os.getcwd()
-    column_names = ['Icon', 'Function name', 'Parameters', 'Period', 'Work', 'Home',
-                    'Last run', 'Machine', 'Last result', 'Next run']
+    column_names = ['Icon', 'Function name', 'Parameters',
+                    'minute', 'hour', 'day', 'month', 'weekday',
+                    'Period', 'Work', 'Home', 'Last run', 'Machine', 'Last result', 'Next run', 'Period [min]',
+                    ]
 
     def get_column(name):
         return google_api.get_column(column_names.index(name) + 1)
 
     last_col = google_api.get_column(len(column_names))
     time_format = "%d/%m/%Y %H:%M"
-    period_col = column_names.index('Period')
     pushbullet = Pushbullet(api_key)
     # try adding some retry logic - sometimes push_note fails
     pushbullet._session.mount('https://', requests.adapters.HTTPAdapter(max_retries=5))
@@ -154,11 +157,10 @@ def run_tasks():
                 google_api.update_cell(sheet_id, 'Checkin', f'B{i + 2}', datetime.now().strftime(time_format))
             elif machine == 'eddie' and datetime.strptime(last_seen, time_format) < datetime.now() - timedelta(hours=24):
                 pushbullet.push_note('🤖 run_tasks', f'eddie not seen since {last_seen}')
-        min_period = min(float(row[period_col]) for row in data)
         next_task_time = datetime.now() + timedelta(days=7)  # set a long time off, reduce as we go through task list
         next_task_name = 'task check'
         battery = psutil.sensors_battery()
-        if battery is not None and not battery.power_plugged:
+        if battery is not None and not battery.power_plugged and not force_run:
             print('No tasks will run on battery power. Closing.')
             sleep(10)
             exit()
@@ -191,28 +193,19 @@ def run_tasks():
 
             last_result = properties.get('Last result')
             now = datetime.now()
-            next_run = properties.get('Next run')
             last_run_time = datetime.strptime(properties.get('Last run'), time_format)
-            if next_run == 'on change':
-                # look for changes in files
-                newest_mod_time = max(os.path.getmtime(file) for file in function.file_list)
-                if datetime.fromtimestamp(newest_mod_time) <= last_run_time:
-                    continue
-                else:
-                    last_triggered = newest_mod_time  # to update in last run column
-            else:  # run on a schedule
-                last_triggered = now.strftime(time_format)
-                next_run_time = datetime.strptime(next_run, time_format)
-            if next_run_time > now and last_result in ('Success', 'Postponed') and function_name not in force_run:
+            next_run_time = datetime.strptime(properties.get('Next run'), time_format)
+            if last_result == 'Running' and now - last_run_time < timedelta(hours=2):
+                print(f'{function_name} already running since {last_run_time} - skipping for now')
+                continue  # running on other device for <2 hours - let it continue
+
+            if next_run_time > now and function_name not in force_run:
                 if next_run_time < next_task_time:
                     next_task_time = next_run_time
                     next_task_name = icon_and_name
                 continue
 
-            if last_result == 'Running' and now - last_run_time < timedelta(hours=2):
-                print(f'{function_name} already running since {last_run_time} - skipping for now')
-                continue  # running on other PC for <2 hours - let it continue
-
+            last_triggered = now.strftime(time_format)
             update_cell(i + 2, get_column('Last run'), last_triggered)
             update_cell(i + 2, get_column('Machine'), node())
             update_cell(i + 2, get_column('Last result'), 'Running')
@@ -226,8 +219,14 @@ def run_tasks():
                 exception_type, exception_value, exception_traceback = sys.exc_info()
                 result = format_exc()
 
-            period = float(properties.get('Period', 1))  # default: once per day
-            next_run_time = now + timedelta(days=period)
+            if cron_based:
+                idx = column_names.index('minute')
+                cron_string = ' '.join([val or '*' for val in values[idx:idx + 5]])
+                print('Scheduled:', cron_parser_py.describe(cron_string))
+                next_run_time = cron_parser_py.next_run(cron_string)
+            else:
+                period = float(properties.get('Period', 1))  # default: once per day
+                next_run_time = now + timedelta(days=period)
             toast_title = icon_and_name
             cell_note = ''
             match return_value:
@@ -278,7 +277,7 @@ def run_tasks():
                             win11toast.notify(title=toast_title, body=toast, image=filename, duration='long')
                 case Exception() as exception:  # something went wrong with the task
                     print(exception)
-                    next_run_time = now + timedelta(days=min_period)  # try again soon
+                    next_run_time = now + timedelta(minutes=15)  # try again soon
                     split = last_result.split(' ')
                     fail_count = int(split[1]) + 1 if split[0] == 'Failure' else 1
                     # output e.g. ValueError in task.py:module:47 -> import.py:module:123
@@ -299,12 +298,12 @@ def run_tasks():
             if return_value != False and next_run_time < next_task_time:
                 next_task_time = next_run_time
                 next_task_name = icon_and_name
-            if next_run != 'on change':  # scheduled task: set next run time
-                next_run_str = next_run_time.strftime(time_format)
-                print('Next run time for this task:', next_run_str)
-                update_cell(i + 2, get_column('Next run'), next_run_str)
+            next_run_str = next_run_time.strftime(time_format)
+            print('Next run time for this task:', next_run_str)
+            update_cell(i + 2, get_column('Next run'), next_run_str)
             print(result)
             update_cell(i + 2, get_column('Last result'), result)
+            google_api.update_note(sheet_id, grid_id, column_names.index('Last result'), i + 1, cell_note)
 
         next_time_str = next_task_time.strftime("%H:%M")
         print(f'Next expected run: {next_task_name} at {next_time_str}')
@@ -371,5 +370,5 @@ def set_window_title(text: str) -> None:
 
 
 if __name__ == '__main__':
-    run_tasks()
+    run_tasks(True)
 

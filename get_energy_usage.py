@@ -79,10 +79,7 @@ async def get_usage_data_async(remove_incomplete_rows: bool = True) -> None | st
     if start_date >= today():  # no need to collect more data
         return None
 
-    sheet = google_api.spreadsheets.get(spreadsheetId=sheet_id).execute()
-    grid_id = next(grid['properties']['sheetId']
-                   for grid in sheet['sheets']
-                   if grid['properties']['title'] == sheet_name)
+    grid_id = google_api.get_grid_id(sheet_id, sheet_name)
 
     def fill_request(start_column: int, column_count: int, row_count: int):
         """Define a 'fill down' action starting at the given column index (zero-based)."""
