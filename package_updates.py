@@ -1,6 +1,8 @@
+import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from platform import node
@@ -12,6 +14,7 @@ import folders
 
 from pushbullet import Pushbullet  # to show notifications
 from pushbullet_api_key import api_key  # local file, keep secret!
+from folders import misc_folder, docs_folder
 
 
 def conda_packages() -> dict[str, tuple[str, str]]:
@@ -117,28 +120,41 @@ def pip_outdated() -> set[str]:
     return {line.split()[0] for line in outdated[2:-1]}  # skip header and last blank line
 
 
+def do_pip_updates() -> str:
+    """Install upgrades to pip packages from requirements.txt."""
+    update_list = ''
+    for folder in (misc_folder, docs_folder):
+        packages = folder / 'Scripts' / 'requirements.txt'
+        pip_output = run_command([sys.executable, '-m', 'pip', 'install', '-q', '-r', packages, '-U', '--report', '-'])
+        update_report = json.loads(''.join(pip_output))
+        for package in update_report['install']:
+            update_list += f'⬆️ {package["metadata"]["name"]} {package["metadata"]["version"]}\n'
+    return update_list
+
+
+def do_conda_updates() -> str:
+    """Install upgrades to conda packages."""
+    update_list = ''
+    conda_output = run_command([(shutil.which('conda')), 'update', '--all', '--yes', '--json', '-p', sys.prefix])
+    data = json.loads(''.join(conda_output))
+    actions = data.get("actions", {})
+    if isinstance(actions, list):
+        actions = actions[0] if actions else {}
+    old_pkgs = {pkg["name"]: pkg["version"] for pkg in actions.get("UNLINK", [])}
+    new_pkgs = {pkg["name"]: pkg["version"] for pkg in actions.get("LINK", [])}
+    return '\n'.join([
+        f'⬆️ {name} {old_pkgs[name]} ➡  {new_pkgs[name]}'
+        for name in old_pkgs.keys() & new_pkgs.keys()
+        if old_pkgs[name] != new_pkgs[name]
+    ])
+
 def find_new_python_packages(**kwargs) -> str:
     """Return a list of new available packages, from conda, pip and chocolatey."""
-    pip_new = pip_outdated() - {'certifi', 'pycparser'}  # updates usually fail for these
-    conda_new = set()
-    choco_new = ''
-    if sys.platform == 'win32':
-        installed_packages = conda_packages()
-        available_packages = get_rss()
-        for name, (version, build_channel) in installed_packages.items():
-            new_version = available_packages.get(name, '')
-            versions = [new_version, version]
-            if versions != natsorted(versions):  # natural sort that puts e.g. 3.13.1 after 3.9.21
-                print(f'{name}: {new_version} available, got {version}')
-                if name == 'certifi':
-                    continue  # certifi upgrades aren't working right now
-                (pip_new if 'pypi' in build_channel else conda_new).add(name)
-        choco_new = check_chocolatey_packages()
     return ''.join([
-        f'conda upgrade {" ".join(conda_new)}\n' if conda_new else '',
-        f'python -m pip install {" ".join(pip_new)} -U\n' if pip_new else '',
-        choco_new
-    ])
+        do_conda_updates(),
+        do_pip_updates(),
+        check_chocolatey_packages()
+    ]) if sys.platform == 'win32' else do_pip_updates()
 
 
 def check_updated() -> None:
