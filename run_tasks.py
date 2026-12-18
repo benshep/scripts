@@ -303,7 +303,7 @@ def run_tasks(cron_based: bool = False):
             update_cell(i + 2, get_column('Next run'), next_run_str)
             print(result)
             update_cell(i + 2, get_column('Last result'), result)
-            google_api.update_note(sheet_id, grid_id, column_names.index('Last result'), i + 1, cell_note)
+            google_api.update_note(sheet_id, grid_id, i + 1, column_names.index('Last result'), cell_note)
 
         next_time_str = next_task_time.strftime("%H:%M")
         print(f'Next expected run: {next_task_name} at {next_time_str}')
